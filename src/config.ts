@@ -34,6 +34,8 @@ export const CONFIG = {
   dailyCooldownHours: 20,            // daily chest
   dailyIncomeSeconds: 600,           // chest pays this many seconds of your current income
   dailyMinCoins: 100,
+  luckyFirstSeconds: 45,             // a golden lucky boat sails past: first one after this long
+  luckyMinSeconds: 150, luckyMaxSeconds: 300,   // then one every few minutes
   buyAmounts: [1, 10, 25, 0],        // 0 = buy as many as you can afford
   stations: [
     { id: 'dock',   name: 'Fishing Dock',  baseCost: 10,    costGrowth: 1.12, baseIncome: 1,   cycleSeconds: 2, managerCost: 150 },

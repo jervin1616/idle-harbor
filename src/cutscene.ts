@@ -43,7 +43,7 @@ export function pendingStory(s: GameState): string | null {
   return null;
 }
 
-export interface CutsceneHost { stage: HTMLElement; canvas: HTMLCanvasElement; setFx: (fx: Scene['fx'] | null) => void }
+export interface CutsceneHost { stage: HTMLElement; canvas: HTMLCanvasElement; setFx: (fx: Scene['fx'] | null) => void; calm?: boolean }
 
 /** Play a scene and resolve when it ends (or is skipped). */
 export function playScene(host: CutsceneHost, id: string): Promise<void> {
@@ -56,7 +56,7 @@ export function playScene(host: CutsceneHost, id: string): Promise<void> {
       <div class="flash"></div>
       <div class="dlg"><div class="who"></div><div class="say"></div><div class="more">tap to continue ▼</div></div>`;
     stage.appendChild(ui); stage.classList.add('cinema');
-    canvas.style.transition = 'transform 3.2s ease-in-out'; host.setFx(scene.fx ?? null);
+    canvas.style.transition = host.calm ? 'none' : 'transform 3.2s ease-in-out'; host.setFx(host.calm ? null : scene.fx ?? null);
     const who = ui.querySelector<HTMLElement>('.who')!, say = ui.querySelector<HTMLElement>('.say')!, more = ui.querySelector<HTMLElement>('.more')!;
     let i = -1, typing: ReturnType<typeof setInterval> | null = null, full = '', closed = false;
 
@@ -67,8 +67,8 @@ export function playScene(host: CutsceneHost, id: string): Promise<void> {
       if (i >= scene.beats.length) return end();
       const b = scene.beats[i];
       const z = b.zoom ?? WIDE;
-      canvas.style.transformOrigin = `${z.x}% ${z.y}%`; canvas.style.transform = `scale(${z.s})`;
-      if (b.flash) { const f = ui.querySelector<HTMLElement>('.flash')!; f.style.opacity = '0.9'; setTimeout(() => { f.style.opacity = '0'; }, 120); }
+      if (!host.calm) { canvas.style.transformOrigin = `${z.x}% ${z.y}%`; canvas.style.transform = `scale(${z.s})`; }
+      if (b.flash && !host.calm) { const f = ui.querySelector<HTMLElement>('.flash')!; f.style.opacity = '0.9'; setTimeout(() => { f.style.opacity = '0'; }, 120); }
       who.textContent = b.speaker ?? ''; who.style.display = b.speaker ? 'block' : 'none';
       full = b.text; say.textContent = ''; more.style.visibility = 'hidden';
       let n = 0;

@@ -13,6 +13,7 @@ const ICONS: Record<string, string[]> = {
   chest: ['.kkkkkkkk.', 'kssssssssk', 'knnnnnnnnk', 'kkkkyykkkk', 'knnnyynnnk', 'knnnnnnnnk', 'knnnnnnnnk', 'kkkkkkkkkk'],
   menu: ['yyyyyyyyyy', 'yyyyyyyyyy', '..........', 'yyyyyyyyyy', 'yyyyyyyyyy', '..........', 'yyyyyyyyyy', 'yyyyyyyyyy'],
   person: ['...kkkk...', '..kyyyyk..', '.kyyyyyyk.', '..kppppk..', '..kpkkpk..', '..kppppk..', '.kbbbbbbk.', 'kbbbbbbbbk', 'kbbbbbbbbk', '.kbbkkbbk.', '..kk..kk..'],
+  quest: ['.kkkkkkkk.', 'kwwwwwwwwk', 'kwkkkkkkwk', 'kwwwwwwwwk', 'kwkkkkwwwk', 'kwwwwwwwwk', 'kwkkkkkkwk', 'kwwwwwwwwk', '.kkkkkkkk.'],
   hat: ['...kkkk...', '..kyyyyk..', '.kyywyyyk.', '.kyyyyyyk.', 'kkkkkkkkkk', 'kyyyyyyyyk', '.kkkkkkkk.'],
 };
 export const stationIcon: Record<string, string> = { dock: 'rod', shed: 'fish', market: 'basket', fleet: 'boat' };

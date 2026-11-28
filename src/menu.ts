@@ -4,23 +4,26 @@ import { BAITS, FISH, fishById } from './fish';
 import { CREW } from './crew';
 import { DECOR, DecorKind, PLANK_SKINS, SAND_SKINS } from './decor';
 import { PRODUCTS, grantProduct, packCoins } from './shop';
-import { purchase, PAYMENTS } from './payments';
-import { GameState, badgeMultiplier, buyBait, equipBait, fishIndex, fishUnlocked, hasCrew, recruit, buyDecor, canPay, buyOutfit, buyRod, equipSkin, newState, ownsDecor, pearlMultiplier, prestigeGain, setSail, tapValue } from './game';
+import { purchase, PAYMENTS, shopAvailable } from './payments';
+import { ALL_DONE_BONUS } from './quests';
+import { GameState, claimQuest, claimableQuests, questValue, rollDaily, todaysQuests, badgeMultiplier, buyBait, equipBait, fishIndex, fishUnlocked, hasCrew, recruit, buyDecor, canPay, buyOutfit, buyRod, equipSkin, newState, ownsDecor, pearlMultiplier, prestigeGain, setSail, tapValue } from './game';
 import { fmt, fmtDuration } from './format';
 import { exportSave, importSave, save, wipe } from './save';
 import { makeIcon } from './icons';
 import { sfx } from './audio';
 
-type Tab = 'gear' | 'decor' | 'crew' | 'fish' | 'shop' | 'badges' | 'stats' | 'sail' | 'settings';
-const TABS: [Tab, string, string][] = [['fish', 'Fish Book', 'fish'], ['crew', 'Crew', 'person'], ['gear', 'Gear', 'rod'], ['decor', 'Decor', 'chest'], ['shop', 'Shop', 'basket'], ['badges', 'Badges', 'trophy'], ['stats', 'Stats', 'menu'], ['sail', 'Set Sail', 'boat'], ['settings', 'Settings', 'bolt']];
+type Tab = 'quests' | 'gear' | 'decor' | 'crew' | 'fish' | 'shop' | 'badges' | 'stats' | 'sail' | 'settings';
+const ALL_TABS: [Tab, string, string][] = [['quests', 'Quests', 'quest'], ['fish', 'Fish Book', 'fish'], ['crew', 'Crew', 'person'], ['gear', 'Gear', 'rod'], ['decor', 'Decor', 'chest'], ['shop', 'Shop', 'basket'], ['badges', 'Badges', 'trophy'], ['stats', 'Stats', 'menu'], ['sail', 'Set Sail', 'boat'], ['settings', 'Settings', 'bolt']];
+const TABS = ALL_TABS.filter(([id]) => id !== 'shop' || shopAvailable());
 
-export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html: string) => void; closed: () => void; music: (on: boolean) => void; sailed: () => void }) {
+export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html: string) => void; closed: () => void; music: (on: boolean) => void; sailed: () => void; privacy?: () => Promise<void> }) {
   host.innerHTML = `
     <div class="mcard">
       <button class="close" id="mclose" aria-label="Close">✕</button>
       <div class="home" id="home">${TABS.map(([id, label]) => `<button data-tab="${id}"><span class="hic" data-ic="${id}"></span>${label}</button>`).join('')}</div>
       <div class="ptitle hidden" id="ptitle"><button id="back">‹ Menu</button><b id="ptext"></b></div>
       <div class="mbody">
+        <div class="pane" data-pane="quests"><div class="phead" id="qhead"></div><div id="qlist"></div><div class="small" id="qnote"></div></div>
         <div class="pane" data-pane="fish"><div class="phead" id="fhead"></div><div class="grp">Bait</div><div class="small">The equipped bait makes its fish bite much more often. It never changes prices.</div><div id="blist2"></div><div class="grp">Species</div><div id="flist"></div></div>
         <div class="pane" data-pane="crew"><div class="phead" id="chead"></div><div id="clist"></div></div>
         <div class="pane" data-pane="gear">
@@ -44,6 +47,8 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
           <h3>Settings</h3>
           <button class="row-btn" id="soundbtn"></button>
           <button class="row-btn" id="musicbtn"></button>
+          <button class="row-btn" id="calmbtn"></button>
+          <button class="row-btn hidden" id="privbtn">Privacy and ad choices</button>
           <button class="row-btn" id="exportbtn">Copy save code</button>
           <textarea id="savebox" rows="3" placeholder="Paste a save code here to restore it"></textarea>
           <button class="row-btn" id="importbtn">Load save code</button>
@@ -148,7 +153,7 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
   const crows = new Map<string, HTMLButtonElement>();
   for (const c of CREW) {
     const row = document.createElement('div'); row.className = 'drow crewrow';
-    row.innerHTML = `<span class="ficon"></span><div class="dmeta"><b>${c.name}</b> <span class="small">${c.role}</span><div class="small">${c.bio}</div><div class="bonus">+${Math.round(c.bonus * 100)}% ${TARGET_TEXT[c.target]}</div></div><button class="dbtn"></button>`;
+    row.innerHTML = `<span class="ficon"></span><div class="dmeta"><b>${c.name}</b><span class="small role">${c.role}</span><div class="small">${c.bio}</div><div class="bonus">+${Math.round(c.bonus * 100)}% ${TARGET_TEXT[c.target]}</div></div><button class="dbtn"></button>`;
     row.querySelector('.ficon')!.appendChild(makeIcon('person', 'ico fico', false, { b: c.shirt, y: c.hatColor }));
     $('clist').appendChild(row);
     const btn = row.querySelector<HTMLButtonElement>('.dbtn')!;
@@ -157,6 +162,17 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
   }
 
   const costHtml = (coins: number, gems = 0) => [coins > 0 ? `<i class="coin sm"></i>${fmt(coins)}` : '', gems > 0 ? `<i class="gemi sm"></i>${gems}` : ''].filter(Boolean).join(' ');
+  // ----- quest rows (rebuilt when the quests change) -----
+  let qDay = '';
+  function buildQuests() {
+    const d = rollDaily(s); qDay = d.day; const list = $('qlist'); list.innerHTML = '';
+    for (const q of todaysQuests(s)) {
+      const row = document.createElement('div'); row.className = 'drow qrow'; row.dataset.q = q.id;
+      row.innerHTML = `<div class="dmeta"><b>${q.text}</b><div class="bw"><div class="bb"></div></div><div class="small"></div></div><button class="dbtn"></button>`;
+      row.querySelector('button')!.addEventListener('click', () => { const got = claimQuest(s, q.id); if (got > 0) { sfx.badge(); save(s); hooks.toast(`<b>Quest done!</b><br><span class="small">+${got} gems</span>`); render(); } });
+      list.appendChild(row);
+    }
+  }
   const fmtVal = (id: string, n: number) => (id.startsWith('play') ? fmtDuration(n) : fmt(n));
   const setTab = (t: Tab | null) => {
     tab = t;
@@ -180,6 +196,8 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
     const got = setSail(s); confirmSail = 0; sfx.sail(); save(s); close();
     hooks.toast(`<b>You set sail!</b> +${got} Pearl${got === 1 ? '' : 's'}`); hooks.sailed();
   });
+  $('calmbtn').addEventListener('click', () => { s.settings.calm = !s.settings.calm; save(s); render(); });
+  if (hooks.privacy) { $('privbtn').classList.remove('hidden'); $('privbtn').addEventListener('click', () => { void hooks.privacy!(); }); }
   $('musicbtn').addEventListener('click', () => { s.settings.music = !s.settings.music; hooks.music(s.settings.music); save(s); render(); });
   $('soundbtn').addEventListener('click', () => { s.settings.sound = !s.settings.sound; sfx.enabled = s.settings.sound; if (sfx.enabled) sfx.buy(); save(s); render(); });
   $('exportbtn').addEventListener('click', async () => {
@@ -211,6 +229,18 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
       };
       gearCard(RODS, s.rodTier, 'rodname', 'roddesc', 'rodbtn');
       gearCard(OUTFITS, s.outfitTier, 'fitname', 'fitdesc', 'fitbtn');
+    } else if (tab === 'quests') {
+      if (qDay !== rollDaily(s).day || !$('qlist').children.length) buildQuests();
+      const d = rollDaily(s), qs = todaysQuests(s);
+      $('qhead').innerHTML = `<b>Today's quests</b><div class="small">New quests every day. Daily chest streak: <b>${s.streak} day${s.streak === 1 ? '' : 's'}</b> (up to +90% chest coins).</div>`;
+      for (const q of qs) {
+        const row = $('qlist').querySelector<HTMLElement>(`[data-q="${q.id}"]`); if (!row) continue;
+        const v = Math.min(questValue(s, q.stat), q.target), done = d.claimed.includes(q.id), ready = !done && v >= q.target;
+        row.querySelector<HTMLElement>('.bb')!.style.width = `${Math.round((v / q.target) * 100)}%`;
+        row.querySelector('.small')!.textContent = `${fmt(v)} / ${fmt(q.target)} · +${q.gems} gems`;
+        const b = row.querySelector<HTMLButtonElement>('button')!; b.disabled = !ready; b.className = 'dbtn' + (done ? ' own' : ''); b.textContent = done ? 'Done ✓' : ready ? 'Claim' : 'Not yet';
+      }
+      $('qnote').textContent = d.bonus ? `All three done today. Bonus paid (+${ALL_DONE_BONUS} gems)!` : `Finish all three for a +${ALL_DONE_BONUS} gem bonus.`;
     } else if (tab === 'fish') {
       const found = Object.keys(s.fishLog).length;
       $('fhead').innerHTML = `<b>${found}/${FISH.length} species found</b> · market price index <b>x${fishIndex(s).toFixed(2)}</b><div class="small">Every species you unlock makes everything you catch sell for more.</div>`;
@@ -281,6 +311,7 @@ export function mountMenu(host: HTMLElement, s: GameState, hooks: { toast: (html
     } else {
       $('soundbtn').textContent = `Sound effects: ${s.settings.sound ? 'ON' : 'OFF'}`;
       $('musicbtn').textContent = `Music: ${s.settings.music ? 'ON' : 'OFF'}`;
+      $('calmbtn').textContent = `Calm mode (no flashes or zooms): ${s.settings.calm ? 'ON' : 'OFF'}`;
       const armed = performance.now() < confirmReset;
       $('resetbtn').textContent = armed ? 'Really erase everything? Tap again' : 'Erase all progress';
     }

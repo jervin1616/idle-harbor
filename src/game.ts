@@ -1,6 +1,7 @@
 import { decorById } from './decor';
 import { BAITS, FISH, FISH_INDEX_FACTOR, Fish, baitById } from './fish';
 import { CREW, crewById } from './crew';
+import { ALL_DONE_BONUS, DailyState, QuestStat, newDaily, questsForDay, todayKey } from './quests';
 import { CONFIG, OUTFITS, RODS, DOCK_FISHER_LEVELS, FLEET_BOAT_GAP, FLEET_TIER_LEVELS, StationId, stationById } from './config';
 
 // Numbers are plain doubles (safe to ~1e308); with 100 levels and prestige that is far more than enough.
@@ -23,7 +24,7 @@ export interface GameState {
   fishCaught: number;
   playSeconds: number;
   achievements: string[];
-  settings: { sound: boolean; music: boolean };
+  settings: { sound: boolean; music: boolean; calm: boolean };   // calm = no screen flashes or camera zooms
   boostLeft: number;       // seconds of ad boost remaining (counts down only while playing)
   lastDaily: number;       // ms timestamp of last daily chest
   adsWatched: number;
@@ -35,6 +36,9 @@ export interface GameState {
   skins: { sand: number; planks: number };   // equipped skin indexes (0 = default)
   fishLog: Record<string, number>;           // how many of each species you have caught
   crew: string[];                            // recruited crew ids
+  lucky: number;                             // lucky boats caught
+  streak: number;                            // consecutive days the daily chest was claimed
+  daily: DailyState;                         // today's quest counters
   baits: string[];                           // owned baits (plain is always available)
   bait: string;                              // equipped bait id
   cutscenes: string[];                       // story scenes already shown
@@ -50,7 +54,7 @@ const blankStations = (): Record<StationId, StationState> => {
 export function newState(now = Date.now()): GameState {
   return {
     version: 2, coins: 0, totalEarned: 0, runEarned: 0, pearls: 0, prestiges: 0, taps: 0, fishCaught: 0,
-    playSeconds: 0, achievements: [], settings: { sound: true, music: true }, boostLeft: 0, lastDaily: 0, adsWatched: 0, gems: 0, captainPass: false, rodTier: 0, outfitTier: 0, decor: [], skins: { sand: 0, planks: 0 }, fishLog: {}, crew: [], baits: ['plain'], bait: 'plain', cutscenes: [], lastSaved: now, stations: blankStations(),
+    playSeconds: 0, achievements: [], settings: { sound: true, music: true, calm: false }, boostLeft: 0, lastDaily: 0, adsWatched: 0, gems: 0, captainPass: false, rodTier: 0, outfitTier: 0, decor: [], skins: { sand: 0, planks: 0 }, fishLog: {}, crew: [], baits: ['plain'], bait: 'plain', cutscenes: [], lucky: 0, streak: 0, daily: newDaily(), lastSaved: now, stations: blankStations(),
   };
 }
 
@@ -148,7 +152,7 @@ export const onFishDiscovered = (fn: (f: Fish) => void) => { discoverListeners.p
 function logCatch(s: GameState, f: Fish, n = 1) {
   const first = !s.fishLog[f.id];
   s.fishLog[f.id] = (s.fishLog[f.id] ?? 0) + n;
-  if (first) { s.gems += f.gems; discoverListeners.forEach(fn => fn(f)); }
+  if (first) { s.gems += f.gems; rollDaily(s).species++; discoverListeners.forEach(fn => fn(f)); }
 }
 /** Pick a species among those you have unlocked, favouring the common ones. */
 export function rollFish(s: GameState, rnd: () => number = Math.random): Fish {
@@ -165,7 +169,7 @@ export function baitFactor(s: GameState, f: Fish): number {
 /** Record n fish caught (tapping, crews, boats, offline). Big batches are spread by rarity. */
 export function recordCatches(s: GameState, n: number, rnd: () => number = Math.random) {
   if (n <= 0) return;
-  s.fishCaught += n;
+  s.fishCaught += n; rollDaily(s).fish += n;
   if (n <= 25) { for (let i = 0; i < n; i++) logCatch(s, rollFish(s, rnd)); return; }
   const pool = unlockedFish(s); const w = (f: Fish) => f.weight * baitFactor(s, f); const total = pool.reduce((a, f) => a + w(f), 0);
   let left = n;
@@ -176,6 +180,7 @@ export function recordCatches(s: GameState, n: number, rnd: () => number = Math.
 /** One tap on the sea: you catch one fish. Returns the species so the scene can show it. */
 export function tap(s: GameState, rnd: () => number = Math.random): Fish {
   s.taps++; earn(s, tapValue(s));
+  const d = rollDaily(s); d.taps++; d.fish++;
   const f = rollFish(s, rnd); s.fishCaught++; logCatch(s, f);
   return f;
 }
@@ -226,7 +231,7 @@ export function buyUpgrade(s: GameState, id: StationId, count = 1): number {
   if (n <= 0) return 0;
   const cost = costForLevels(id, st.level, n);
   if (s.coins < cost) return 0;
-  s.coins -= cost; st.level += n;
+  s.coins -= cost; st.level += n; rollDaily(s).upgrades += n;
   return n;
 }
 
@@ -305,14 +310,21 @@ export function setSail(s: GameState): number {
 export const dailyReady = (s: GameState, now = Date.now()) => now - s.lastDaily >= CONFIG.dailyCooldownHours * 3600 * 1000;
 export const dailyMsLeft = (s: GameState, now = Date.now()) => Math.max(0, CONFIG.dailyCooldownHours * 3600 * 1000 - (now - s.lastDaily));
 /** Chest pays some minutes of the player's automatic income (never less than a floor). */
-export function dailyReward(s: GameState): number {
+export function autoIncomePerSecond(s: GameState): number {
   let perSec = 0;
   for (const c of CONFIG.stations) if (s.stations[c.id].hasManager) perSec += incomePerSecond(s, c.id) / boostMultiplier(s);
-  return Math.floor(Math.max(CONFIG.dailyMinCoins, perSec * CONFIG.dailyIncomeSeconds));
+  return perSec;
+}
+/** Claiming on back-to-back days builds a streak: +15% per day, up to +90% on day 7. */
+export const streakAfterClaim = (s: GameState, now = Date.now()) => (s.lastDaily > 0 && now - s.lastDaily < 48 * 3600 * 1000 ? s.streak + 1 : 1);
+export const streakBonus = (streak: number) => 1 + 0.15 * (Math.min(Math.max(streak, 1), 7) - 1);
+export function dailyReward(s: GameState, now = Date.now()): number {
+  return Math.floor(Math.max(CONFIG.dailyMinCoins, autoIncomePerSecond(s) * CONFIG.dailyIncomeSeconds) * streakBonus(streakAfterClaim(s, now)));
 }
 export function claimDaily(s: GameState, doubled: boolean, now = Date.now()): number {
   if (!dailyReady(s, now)) return 0;
-  const amount = dailyReward(s) * (doubled ? 2 : 1);
+  const amount = dailyReward(s, now) * (doubled ? 2 : 1);
+  s.streak = streakAfterClaim(s, now);
   s.coins += amount; s.totalEarned += amount; s.runEarned += amount; s.lastDaily = now;
   return amount;
 }
@@ -340,3 +352,31 @@ export function equipBait(s: GameState, id: string): boolean {
   s.bait = id; return true;
 }
 export const allBaits = BAITS;
+
+// ---------- lucky boat ----------
+/** A passing golden boat pays a few minutes of your income. */
+export const luckyReward = (s: GameState) => Math.floor(Math.max(300, autoIncomePerSecond(s) * 240));
+export function claimLucky(s: GameState, multiplier = 1): number {
+  const amount = luckyReward(s) * multiplier;
+  s.coins += amount; s.totalEarned += amount; s.runEarned += amount; s.lucky++; rollDaily(s).lucky++;
+  return amount;
+}
+
+// ---------- daily quests ----------
+/** Counters for today. A new day wipes them (and the quests change). */
+export function rollDaily(s: GameState, day = todayKey()): DailyState {
+  if (s.daily.day !== day) s.daily = newDaily(day);
+  return s.daily;
+}
+export function noteAd(s: GameState) { s.adsWatched++; rollDaily(s).ads++; }
+export const todaysQuests = (s: GameState) => questsForDay(rollDaily(s).day);
+export const questValue = (s: GameState, stat: QuestStat) => rollDaily(s)[stat];
+export function claimQuest(s: GameState, id: string, day = todayKey()): number {
+  const d = rollDaily(s, day), q = questsForDay(d.day).find(x => x.id === id);
+  if (!q || d.claimed.includes(id) || d[q.stat] < q.target) return 0;
+  d.claimed.push(id); s.gems += q.gems;
+  let got = q.gems;
+  if (!d.bonus && questsForDay(d.day).every(x => d.claimed.includes(x.id))) { d.bonus = true; s.gems += ALL_DONE_BONUS; got += ALL_DONE_BONUS; }
+  return got;
+}
+export const claimableQuests = (s: GameState) => { const d = rollDaily(s); return questsForDay(d.day).filter(q => !d.claimed.includes(q.id) && d[q.stat] >= q.target).length; };

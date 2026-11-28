@@ -14,7 +14,7 @@ const TIPS = [
 const el = document.createElement('div');
 el.id = 'boot';
 el.setAttribute('style', 'position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;' +
-  'background:linear-gradient(#2d1e3e,#5b3a6b 45%,#c46b7c 80%,#f4a99a);color:#fff1c9;font-family:"Pixelify Sans","Courier New",monospace;transition:opacity .6s;');
+  'background:linear-gradient(#2d1e3e,#5b3a6b 45%,#c46b7c 80%,#f4a99a);color:#fff1c9;font-family:"Jersey 10","Courier New",monospace;transition:opacity .6s;');
 el.innerHTML = `
   <style>
     @keyframes bootbob { 0%,100% { transform:translateY(0) rotate(-2deg); } 50% { transform:translateY(7px) rotate(2deg); } }
@@ -22,11 +22,11 @@ el.innerHTML = `
     #boot .sea { position:absolute; left:0; right:0; bottom:0; height:22%; background:#1d3557;
       background-image:repeating-linear-gradient(90deg,#25618f 0 24px,transparent 24px 48px); background-size:48px 6px; background-repeat:repeat-x; animation:bootwave 1.4s linear infinite; }
     #boot .sea::before { content:''; position:absolute; inset:0 0 auto 0; height:6px; background:#4fb3d6; }
-    #boot h1 { margin:0; font-size:44px; letter-spacing:2px; text-align:center; line-height:1; text-shadow:4px 4px 0 #2d1e3e, -2px -2px 0 #2d1e3e, 2px -2px 0 #2d1e3e, -2px 2px 0 #2d1e3e; }
+    #boot h1 { margin:0; font-size:68px; letter-spacing:3px; text-align:center; line-height:1; text-shadow:4px 4px 0 #2d1e3e, -2px -2px 0 #2d1e3e, 2px -2px 0 #2d1e3e, -2px 2px 0 #2d1e3e; }
     #boot .boat { width:132px; image-rendering:pixelated; animation:bootbob 2.2s ease-in-out infinite; position:relative; z-index:1; margin-bottom:-6px; }
     #boot .bar { width:min(70vw,260px); height:16px; border:3px solid #2d1e3e; background:#3d2314; position:relative; z-index:1; box-shadow:0 0 0 3px #fff1c9; }
     #boot .fill { height:100%; width:0; background:#ffd75e; transition:width .25s; }
-    #boot .tip { position:relative; z-index:1; font-size:17px; text-align:center; max-width:80vw; min-height:44px; text-shadow:2px 2px 0 #2d1e3e; }
+    #boot .tip { position:relative; z-index:1; font-size:24px; text-align:center; max-width:80vw; min-height:44px; text-shadow:2px 2px 0 #2d1e3e; }
   </style>
   <h1>IDLE<br>HARBOR</h1>
   <img class="boat" src="${boatUrl}" alt="">

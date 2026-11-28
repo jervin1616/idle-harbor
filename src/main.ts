@@ -1,4 +1,5 @@
 import { finishBoot } from './boot';   // first, so the loading screen appears immediately
+import '@fontsource/jersey-10/latin-400.css';
 import './style.css';
 import { CONFIG } from './config';
 import { checkAchievements } from './achievements';

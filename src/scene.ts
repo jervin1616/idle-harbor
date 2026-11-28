@@ -51,7 +51,7 @@ function wood(c: Ctx, x: number, y: number, w: number, h: number, base: string, 
 }
 
 function label(c: Ctx, text: string, x: number, y: number, size: number, fill: string) {
-  c.font = `700 ${size}px 'Pixelify Sans', monospace`;
+  c.font = `400 ${Math.round(size * 1.3)}px 'Jersey 10', monospace`;
   c.textAlign = 'center'; c.lineWidth = 3.5; c.lineJoin = 'round';
   c.strokeStyle = INK; c.strokeText(text, x, y);
   c.fillStyle = fill; c.fillText(text, x, y);
@@ -129,7 +129,7 @@ function quantize(src: ImageData, dst: ImageData) {
   }
 }
 
-export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id: StationId | null) => void) {
+export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id: StationId | null) => void, onLucky: () => void) {
   const vis = canvas.getContext('2d')!;
   const off = document.createElement('canvas');
   const ctx = off.getContext('2d', { willReadFrequently: true })!;
@@ -153,6 +153,13 @@ export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id
   window.addEventListener('resize', layout);
   if (canvas.parentElement && 'ResizeObserver' in window) new ResizeObserver(() => layout()).observe(canvas.parentElement);
   const pops: Pop[] = [];
+  // A golden "lucky boat" crosses the sea every few minutes. Tap it for a bonus.
+  let lucky: { t0: number } | null = null;
+  const qLucky = Number(new URLSearchParams(location.search).get('lucky'));   // ?lucky=3 makes one appear after 3 seconds (for testing)
+  let nextLucky = -1;
+  const LUCKY_SPEED = 30;
+  const luckyX = (t: number) => -70 + (t - lucky!.t0) * LUCKY_SPEED;
+  const luckyY = () => dyTop + WATER_Y + 62;
   let fx: 'fireworks' | 'sail' | null = null; let fxStart = 0;
   const sparks: { x: number; y: number; vx: number; vy: number; life: number; col: string }[] = [];
   const splashes: Splash[] = [];
@@ -172,6 +179,10 @@ export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id
     const x = ((e.clientX - r.left) / r.width) * SW;
     const y = ((e.clientY - r.top) / r.height) * SHv - dy;   // y in "harbor" coordinates
     const now = performance.now() / 1000;
+    if (lucky) {
+      const lx = luckyX(now), ly = luckyY(), ys0 = y + dy;
+      if (Math.abs(x - lx) < 44 && Math.abs(ys0 - ly) < 50) { lucky = null; sfx.badge(); onLucky(); return; }
+    }
     const hit: [StationId, number, number, number, number][] = [
       ['shed', SHED.x - 6, 226, SHED.w + 12, 100], ['market', MARKET.x - 6, 226, MARKET.w + 12, 100], ['dock', -6, DECK_Y - 50, 56, 54],
     ];
@@ -444,7 +455,7 @@ export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id
     rr(c, -20, -12, 40, 20, 8); paint(c, '#fff4da', 2);
     c.beginPath(); c.moveTo(-4, 8); c.lineTo(0, 14); c.lineTo(4, 8); c.closePath(); paint(c, '#fff4da', 2);
     c.fillStyle = '#fff4da'; c.fillRect(-3, 6, 6, 3);
-    c.font = "700 15px 'Pixelify Sans', monospace"; c.textAlign = 'center'; c.fillStyle = INK; c.fillText('TAP!', 0, 4);
+    c.font = "400 20px 'Jersey 10', monospace"; c.textAlign = 'center'; c.fillStyle = INK; c.fillText('TAP!', 0, 4);
     c.restore();
   }
 
@@ -700,6 +711,20 @@ export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id
     }
   }
 
+  function drawLucky(c: Ctx, t: number) {
+    if (nextLucky < 0) nextLucky = t + (qLucky > 0 ? qLucky : CONFIG.luckyFirstSeconds);
+    if (!lucky && !fx && t >= nextLucky) { lucky = { t0: t }; nextLucky = t + CONFIG.luckyMinSeconds + Math.random() * (CONFIG.luckyMaxSeconds - CONFIG.luckyMinSeconds); }
+    if (!lucky) return;
+    const x = luckyX(t), y = luckyY() + Math.round(Math.sin(t * 2) * 1.5) * 2;
+    if (x > SW + 70) { lucky = null; return; }
+    const g = c.createRadialGradient(x, y - 10, 2, x, y - 10, 46); g.addColorStop(0, 'rgba(255,225,120,.55)'); g.addColorStop(1, 'rgba(255,225,120,0)');
+    c.fillStyle = g; c.fillRect(x - 50, y - 60, 100, 100);
+    const spr = fleetSprites[3];
+    if (spr.complete && spr.naturalWidth) { c.imageSmoothingEnabled = false; c.drawImage(spr, Math.round(x - spr.naturalWidth), y - spr.naturalHeight * 2 + 6, spr.naturalWidth * 2, spr.naturalHeight * 2); }
+    star5(c, x + 2, y - spr.naturalHeight * 2 - 12 + Math.sin(t * 5) * 2, 9, '#ffd75e');
+    for (let k = 0; k < 4; k++) dot(c, x - 38 - k * 9, y + 2 + Math.sin(t * 6 + k) * 2, 2.4 - k * 0.5, '#fff8e8');
+  }
+
   function draw(t: number) {
     fit(); detect(t);
     const c = ctx;
@@ -719,6 +744,7 @@ export function createScene(canvas: HTMLCanvasElement, s: GameState, onOpen: (id
     effects(c, t);
     c.restore();
     pines(c, t);
+    drawLucky(c, t);
     drawFx(c, t);
     quantize(c.getImageData(0, 0, RW, RH), outImg);
     vis.putImageData(outImg, 0, 0);

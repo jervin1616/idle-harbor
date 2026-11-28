@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
 import {
   applyOffline, buyManager, buyUpgrade, costForLevels, cycleIncome, fleetTiers, globalMultiplier, incomePerCycle,
-  buyDecor, buyOutfit, buyRod, equipSkin, tapValue, buyBait, equipBait, baitFactor, fishIndex, recruit, recordCatches, rollFish, unlockedFish, onFishDiscovered, crewBonus, maxAffordable, claimDaily, dailyReady, dailyReward, newState, prestigeGain, setSail, startCycle, tap, tick, upgradeCost,
+  buyDecor, buyOutfit, buyRod, equipSkin, tapValue, claimLucky, luckyReward, claimQuest, rollDaily, todaysQuests, noteAd, streakBonus, streakAfterClaim, buyBait, equipBait, baitFactor, fishIndex, recruit, recordCatches, rollFish, unlockedFish, onFishDiscovered, crewBonus, maxAffordable, claimDaily, dailyReady, dailyReward, newState, prestigeGain, setSail, startCycle, tap, tick, upgradeCost,
 } from '../src/game';
 import { checkAchievements, ACHIEVEMENTS } from '../src/achievements';
 import { FISH, BAITS } from '../src/fish';
@@ -10,6 +10,8 @@ import { CREW } from '../src/crew';
 import { PRODUCTS, grantProduct, packCoins } from '../src/shop';
 import { exportSave, importSave, parseSave } from '../src/save';
 import { fmt } from '../src/format';
+import { QUEST_POOL, questsForDay } from '../src/quests';
+import { PAYMENTS, purchase, shopAvailable } from '../src/payments';
 
 const rich = () => { const s = newState(0); s.coins = 1e15; s.gems = 500; return s; };
 
@@ -174,6 +176,51 @@ describe('bait', () => {
     expect(perch).toBeGreaterThan(perch2 * 1.2);   // about 26% of catches vs 18%, since four species share the boost
   });
   it('every bait only targets real species', () => { for (const b of BAITS) for (const id of b.targets) expect(FISH.some(f => f.id === id)).toBe(true); });
+});
+
+describe('lucky boat, daily quests and streak', () => {
+  it('lucky boat pays a floor early and scales with income, and ads can multiply it', () => {
+    const s = newState(); expect(luckyReward(s)).toBe(300);
+    const r = rich(); buyUpgrade(r, 'market', 60); buyManager(r, 'market'); expect(luckyReward(r)).toBeGreaterThan(300);
+    const c0 = s.coins; expect(claimLucky(s, 3)).toBe(900); expect(s.coins - c0).toBe(900); expect(s.lucky).toBe(1);
+  });
+  it('quests are the same for everyone on a day, three distinct kinds, and differ across days', () => {
+    const a = questsForDay('2026-11-28'), b = questsForDay('2026-11-28'), c = questsForDay('2026-11-29');
+    expect(a.map(q => q.id)).toEqual(b.map(q => q.id)); expect(new Set(a.map(q => q.stat)).size).toBe(3);
+    expect(a.map(q => q.id).join()).not.toBe(c.map(q => q.id).join());
+    for (const q of QUEST_POOL) expect(q.target).toBeGreaterThan(0);
+  });
+  it('quest progress counts, pays gems once, and pays a bonus for finishing all three', () => {
+    const D = '2026-01-02'; const s = newState(); rollDaily(s, D); const qs = questsForDay(D);
+    expect(claimQuest(s, qs[0].id, D)).toBe(0);                       // nothing done yet
+    s.daily.taps = 1e6; s.daily.fish = 1e6; s.daily.upgrades = 1e6; s.daily.lucky = 9; s.daily.ads = 9; s.daily.species = 9;
+    const g0 = s.gems; expect(claimQuest(s, qs[0].id, D)).toBe(qs[0].gems); expect(claimQuest(s, qs[0].id, D)).toBe(0);
+    claimQuest(s, qs[1].id, D); const last = claimQuest(s, qs[2].id, D);
+    expect(last).toBe(qs[2].gems + 10); expect(s.gems - g0).toBe(qs[0].gems + qs[1].gems + qs[2].gems + 10);
+  });
+  it('real actions feed the counters and a new day resets them', () => {
+    const s = rich(); rollDaily(s, '2026-02-01'); tap(s); tap(s); buyUpgrade(s, 'dock', 5); noteAd(s);
+    expect(s.daily.taps).toBe(2); expect(s.daily.fish).toBe(2); expect(s.daily.upgrades).toBe(5); expect(s.daily.ads).toBe(1);
+    const d = rollDaily(s, '2026-02-02'); expect(d.taps).toBe(0); expect(d.claimed).toEqual([]);
+  });
+  it('daily chest streak builds on consecutive days and resets after a gap', () => {
+    const s = newState(); const t0 = 1e12, day = 24 * 3600 * 1000;
+    claimDaily(s, false, t0); expect(s.streak).toBe(1);
+    claimDaily(s, false, t0 + 1.2 * day); expect(s.streak).toBe(2);
+    expect(streakAfterClaim(s, t0 + 1.2 * day + 5 * day)).toBe(1);
+    expect(streakBonus(1)).toBe(1); expect(streakBonus(3)).toBeCloseTo(1.3); expect(streakBonus(99)).toBeCloseTo(1.9);
+  });
+});
+
+describe('payments safety', () => {
+  it('production mode without billing hides the shop and never grants anything', async () => {
+    const saved = { ...PAYMENTS };
+    try {
+      PAYMENTS.testMode = false; PAYMENTS.billingReady = false;
+      expect(shopAvailable()).toBe(false); expect(await purchase('Bag of Coins', '$2.99')).toBe(false);
+      PAYMENTS.billingReady = true; expect(shopAvailable()).toBe(true);
+    } finally { Object.assign(PAYMENTS, saved); }
+  });
 });
 
 describe('shop (test mode)', () => {

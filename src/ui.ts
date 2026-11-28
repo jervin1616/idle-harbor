@@ -1,6 +1,6 @@
 import { CONFIG, OUTFITS, RODS, FLEET_TIERS, FLEET_TIER_LEVELS, StationId, stationById } from './config';
 import {
-  GameState, markCutscene, seenCutscene, canPay, claimDaily, dailyReady, dailyReward, buyManager, buyUpgrade, costForLevels, cycleIncome, incomePerSecond, maxAffordable, nextMilestone, prestigeGain, upgradeCost,
+  GameState, claimLucky, claimableQuests, luckyReward, noteAd, streakAfterClaim, streakBonus, markCutscene, seenCutscene, canPay, claimDaily, dailyReady, dailyReward, buyManager, buyUpgrade, costForLevels, cycleIncome, incomePerSecond, maxAffordable, nextMilestone, prestigeGain, upgradeCost,
 } from './game';
 import { Achievement } from './achievements';
 import { fmt, fmtDuration } from './format';
@@ -12,6 +12,7 @@ import { sfx, music } from './audio';
 import { onFishDiscovered } from './game';
 import { setPurchasePresenter } from './payments';
 import { playScene } from './cutscene';
+import { privacyOptionsAvailable, showPrivacyOptions } from './ads';
 import { setAdPresenter, showRewarded } from './ads';
 
 export function mountUI(root: HTMLElement, s: GameState) {
@@ -74,7 +75,7 @@ export function mountUI(root: HTMLElement, s: GameState) {
   const toast = (html: string) => { queue.push(html); pump(); };
 
   let unseen = 0;
-  const menu = mountMenu($('menu'), s, { toast, closed: () => { unseen = 0; }, music: on => (on ? music.start() : music.stop()), sailed: () => { if (!seenCutscene(s, 'voyage')) void playStory('voyage'); } });
+  const menu = mountMenu($('menu'), s, { toast, closed: () => { unseen = 0; }, music: on => (on ? music.start() : music.stop()), privacy: privacyOptionsAvailable() ? showPrivacyOptions : undefined, sailed: () => { if (!seenCutscene(s, 'voyage')) void playStory('voyage'); } });
   onFishDiscovered(f => { sfx.badge(); toast(`<b>New fish: ${f.name}!</b><br><span class="small">Sells for x${f.price} sardine · +${f.gems} gems</span>`); });
   $('menubtn').addEventListener('click', () => { open(null); unseen = 0; menu.open(null); sfx.tap(); });
 
@@ -102,28 +103,39 @@ export function mountUI(root: HTMLElement, s: GameState) {
   }));
   $('boostbtn').addEventListener('click', async () => {
     if (s.boostLeft > 0) { toast(`<b>Boost running</b><br><span class="small">x${CONFIG.boostMultiplier} income, ${fmtDuration(s.boostLeft)} left</span>`); return; }
-    if (await showRewarded()) { s.boostLeft = CONFIG.boostSeconds; s.adsWatched++; sfx.buy(); save(s); toast(`<b>x${CONFIG.boostMultiplier} income</b> for ${CONFIG.boostSeconds / 60} minutes!`); }
+    if (await showRewarded()) { s.boostLeft = CONFIG.boostSeconds; noteAd(s); sfx.buy(); save(s); toast(`<b>x${CONFIG.boostMultiplier} income</b> for ${CONFIG.boostSeconds / 60} minutes!`); }
   });
   $('chestbtn').addEventListener('click', () => {
     if (!dailyReady(s)) return;
-    const base = dailyReward(s);
-    modal.innerHTML = `<div class="card"><h2>Daily chest</h2><p class="big"><i class="coin"></i> +${fmt(base)}</p>
+    const base = dailyReward(s), streak = streakAfterClaim(s), bonusPct = Math.round((streakBonus(streak) - 1) * 100);
+    modal.innerHTML = `<div class="card"><h2>Daily chest</h2><p class="small">Day ${streak} streak${bonusPct > 0 ? ` (+${bonusPct}%)` : ''}</p><p class="big"><i class="coin"></i> +${fmt(base)}</p>
       <button id="cc">Collect</button><button id="cd" class="alt">Watch ad: x2 (${fmt(base * 2)})</button></div>`;
     modal.classList.remove('hidden');
     modal.querySelector('#cc')!.addEventListener('click', () => { claimDaily(s, false); sfx.coin(); save(s); modal.classList.add('hidden'); });
     modal.querySelector('#cd')!.addEventListener('click', async () => {
-      if (await showRewarded()) { s.adsWatched++; claimDaily(s, true); sfx.badge(); save(s); modal.classList.add('hidden'); }
+      if (await showRewarded()) { noteAd(s); claimDaily(s, true); sfx.badge(); save(s); modal.classList.add('hidden'); }
     });
   });
 
-  const scene = createScene($<HTMLCanvasElement>('scene'), s, id => { open(id); });
+  // The golden lucky boat: tap it for a bonus, or watch an ad to triple it.
+  function onLucky() {
+    const base = luckyReward(s);
+    modal.innerHTML = `<div class="card"><h2>Lucky boat!</h2><p class="big"><i class="coin"></i> +${fmt(base)}</p>
+      <button id="lc">Collect</button><button id="la" class="alt">Watch ad: x3 (${fmt(base * 3)})</button></div>`;
+    modal.classList.remove('hidden');
+    modal.querySelector('#lc')!.addEventListener('click', () => { claimLucky(s, 1); sfx.coin(); save(s); modal.classList.add('hidden'); });
+    modal.querySelector('#la')!.addEventListener('click', async () => {
+      if (await showRewarded()) { noteAd(s); claimLucky(s, 3); sfx.badge(); save(s); modal.classList.add('hidden'); }
+    });
+  }
+  const scene = createScene($<HTMLCanvasElement>('scene'), s, id => { open(id); }, onLucky);
 
   // ----- story scenes -----
   let storyBusy = false;
   async function playStory(id: string) {
     if (storyBusy) return;
     storyBusy = true; open(null); menu.close(); markCutscene(s, id); save(s);
-    await playScene({ stage: root.querySelector<HTMLElement>('.stage')!, canvas: $<HTMLCanvasElement>('scene'), setFx: scene.setFx }, id);
+    await playScene({ stage: root.querySelector<HTMLElement>('.stage')!, canvas: $<HTMLCanvasElement>('scene'), setFx: scene.setFx, calm: s.settings.calm }, id);
     storyBusy = false;
   }
   const canPlayStory = () => !storyBusy && !menu.isOpen() && modal.classList.contains('hidden') && adscreen.classList.contains('hidden');
@@ -144,7 +156,7 @@ export function mountUI(root: HTMLElement, s: GameState) {
     chestbtn.classList.toggle('hidden', !dailyReady(s));
     const nr = RODS[s.rodTier + 1], no = OUTFITS[s.outfitTier + 1];
     const gearReady = (nr && canPay(s, nr.cost, nr.gems)) || (no && canPay(s, no.cost, no.gems));
-    dot.classList.toggle('hidden', !(unseen > 0 || gearReady || gain >= Math.max(1, Math.floor(s.pearls * 0.5))));
+    dot.classList.toggle('hidden', !(unseen > 0 || claimableQuests(s) > 0 || gearReady || gain >= Math.max(1, Math.floor(s.pearls * 0.5))));
     if (menu.isOpen() && now - lastMenuRender > 0.4) { lastMenuRender = now; menu.render(); }
     if (!openId) return;
 
@@ -181,7 +193,7 @@ export function mountUI(root: HTMLElement, s: GameState) {
     modal.classList.remove('hidden');
     modal.querySelector('#collect')!.addEventListener('click', () => { modal.classList.add('hidden'); sfx.coin(); });
     modal.querySelector('#double')!.addEventListener('click', async () => {
-      if (await showRewarded()) { s.adsWatched++; s.coins += earned; s.totalEarned += earned; s.runEarned += earned; sfx.badge(); save(s); modal.classList.add('hidden'); toast(`<b>Doubled!</b> +${fmt(earned)} more`); }
+      if (await showRewarded()) { noteAd(s); s.coins += earned; s.totalEarned += earned; s.runEarned += earned; sfx.badge(); save(s); modal.classList.add('hidden'); toast(`<b>Doubled!</b> +${fmt(earned)} more`); }
     });
   }
 

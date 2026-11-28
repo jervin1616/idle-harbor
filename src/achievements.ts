@@ -52,6 +52,8 @@ FLEET_TIERS.forEach((name, i) => {
 
 [['Curious Angler', 4], ['Fish Book Keeper', 8], ['Species Hunter', 12], ['Master of the Deep', FISH.length]]
   .forEach(([name, n], i) => add({ id: `species${n}`, name: name as string, group: 'Collection', desc: `Catch ${n} different kinds of fish`, target: n as number, gems: [5, 10, 15, 30][i], value: s => Object.keys(s.fishLog).length }));
+[['Lucky Day', 1], ['Four-Leaf Fisher', 10], ['Golden Touch', 50]]
+  .forEach(([name, n], i) => add({ id: `lucky${n}`, name: name as string, group: 'Fishing', desc: `Catch ${n} lucky boat${n === 1 ? '' : 's'}`, target: n as number, gems: [4, 10, 25][i], value: s => s.lucky }));
 [['Tackle Box', 3], ['Bait Master', BAITS.length]]
   .forEach(([name, n], i) => add({ id: `bait${n}`, name: name as string, group: 'Collection', desc: `Own ${n} different baits`, target: n as number, gems: [5, 15][i], value: s => s.baits.length }));
 [['New Friends', 3], ['Harbor Family', 8], ['Everyone Aboard', CREW.length]]
